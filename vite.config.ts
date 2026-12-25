@@ -8,10 +8,10 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'icons/*.png'],
+      includeAssets: ['apple-touch-icon.png', 'icons/*.png'],
       manifest: {
-        name: 'Our Story - 專屬情侶空間',
-        short_name: 'OurStory',
+        name: 'U&S Story - 往後妤昇專屬空間',
+        short_name: 'U&S Story',
         description: '屬於我們的浪漫點滴、願望清單與紀念日',
         theme_color: '#FFF1F2',
         background_color: '#FFF1F2',
@@ -22,18 +22,20 @@ export default defineConfig({
           {
             src: '/icons/icon-192x192.png',
             sizes: '192x192',
-            type: 'image/png'
-          },
-          {
-            src: '/icons/icon-512x512.png',
-            sizes: '512x512',
-            type: 'image/png'
+            type: 'image/png',
+            purpose: 'any'
           },
           {
             src: '/icons/icon-512x512.png',
             sizes: '512x512',
             type: 'image/png',
-            purpose: 'any maskable'
+            purpose: 'any'
+          },
+          {
+            src: '/icons/icon-512x512.png',
+            sizes: '512x512',
+            type: 'image/png',
+            purpose: 'maskable'
           }
         ]
       },
