@@ -52,14 +52,19 @@ export class WishService {
     });
   }
 
-  async addWish(title: string, category: WishCategory): Promise<Wish> {
+  async addWish(title: string, category: WishCategory, imageUrl?: string): Promise<Wish> {
     return this.adapter.create({
       title,
       category,
       status: 'PUBLISHED',
       isSecretPreparing: false,
       createdAt: new Date().toISOString(),
+      ...(imageUrl ? { imageUrl } : {}),
     });
+  }
+
+  async updateWish(id: string, partial: Partial<Wish>): Promise<Wish> {
+    return this.adapter.update(id, partial);
   }
 
   /**

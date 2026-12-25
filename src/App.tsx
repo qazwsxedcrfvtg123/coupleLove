@@ -1,13 +1,14 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Wish, Anniversary, Surprise, WishCategory, WishStatus } from './types';
 import { wishService } from './services/WishService';
 import { anniversaryService } from './services/AnniversaryService';
 import { surpriseService } from './services/SurpriseService';
+import { uploadWishImage, deleteWishImage } from './services/imageService';
 import { WishCard } from './components/wish/WishCard';
 import { AnniversaryCard } from './components/anniversary/AnniversaryCard';
 import { SurpriseUnlockModal } from './components/surprise/SurpriseUnlockModal';
 import { PasscodeLock } from './components/auth/PasscodeLock';
-import { Heart, Calendar, Gift, Sparkles, Plus, Lock } from 'lucide-react';
+import { Heart, Calendar, Gift, Sparkles, Plus, Lock, Image as ImageIcon, X, Loader2, AlertCircle } from 'lucide-react';
 
 export const App: React.FC = () => {
   // 6 位專屬愛情密碼驗證狀態 (使用 sessionStorage：只要關掉網頁/分頁，重新進入就必須重新輸入密碼)
@@ -20,7 +21,7 @@ export const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'wishes' | 'anniversaries' | 'surprise'>('wishes');
 
   // 狀態管理
-  const [wishes, setWishes] = useState<Wish[]>([]);
+  const [allWishes, setAllWishes] = useState<Wish[]>([]);
   const [anniversaries, setAnniversaries] = useState<Anniversary[]>([]);
   const [surprise, setSurprise] = useState<Surprise | null>(null);
 
@@ -30,14 +31,28 @@ export const App: React.FC = () => {
   const [newWishTitle, setNewWishTitle] = useState('');
   const [newWishCategory, setNewWishCategory] = useState<WishCategory>('DAILY');
   const [isAddingWish, setIsAddingWish] = useState(false);
+  const [wishImageFile, setWishImageFile] = useState<File | null>(null);
+  const [wishImagePreview, setWishImagePreview] = useState<string | null>(null);
+  const [isSubmittingWish, setIsSubmittingWish] = useState<boolean>(false);
+  const wishFileInputRef = useRef<HTMLInputElement>(null);
+
+  // 「喜歡的」未實現的心願數量與 6 筆上限檢查（必須用未篩選的完整清單計算）
+  const unfulfilledFavoriteCount = allWishes.filter(
+    (w) => w.category === 'FAVORITE' && w.status !== 'FULFILLED'
+  ).length;
+  const isFavoriteLimitReached = unfulfilledFavoriteCount >= 6;
+
+  // 依分類與狀態篩選顯示清單
+  const wishes = allWishes.filter((w) => {
+    if (selectedCategory !== 'ALL' && w.category !== selectedCategory) return false;
+    if (selectedStatus !== 'ALL' && w.status !== selectedStatus) return false;
+    return true;
+  });
 
   // 載入資料
   const loadData = async () => {
-    const w = await wishService.getWishes({
-      category: selectedCategory as WishCategory,
-      status: selectedStatus as WishStatus,
-    });
-    setWishes(w);
+    const w = await wishService.getWishes();
+    setAllWishes(w);
 
     const a = await anniversaryService.getAll();
     setAnniversaries(a);
@@ -53,7 +68,7 @@ export const App: React.FC = () => {
       loadData();
     }, 5 * 60 * 1000);
     return () => clearInterval(timer);
-  }, [selectedCategory, selectedStatus]);
+  }, []);
 
   // 願望互動處理
   const handleToggleSecret = async (id: string) => {
@@ -62,22 +77,66 @@ export const App: React.FC = () => {
   };
 
   const handleUpdateStatus = async (id: string, status: WishStatus) => {
+    const target = allWishes.find((w) => w.id === id);
+    if (
+      target?.category === 'FAVORITE' &&
+      target.status === 'FULFILLED' &&
+      status !== 'FULFILLED' &&
+      isFavoriteLimitReached
+    ) {
+      alert('「喜歡的」未實現心願已達 6 筆上限，請先將現有心願標記為「實現」才能重啟唷！💖');
+      return;
+    }
     await wishService.updateStatus(id, status);
     loadData();
   };
 
   const handleDeleteWish = async (id: string) => {
+    const target = allWishes.find((w) => w.id === id);
+    if (target?.imageUrl) {
+      await deleteWishImage(target.imageUrl);
+    }
     await wishService.deleteWish(id);
+    loadData();
+  };
+
+  const handleUpdateWish = async (
+    id: string,
+    partial: { title: string; imageUrl?: string }
+  ) => {
+    await wishService.updateWish(id, partial);
     loadData();
   };
 
   const handleCreateWish = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newWishTitle.trim()) return;
-    await wishService.addWish(newWishTitle.trim(), newWishCategory);
-    setNewWishTitle('');
-    setIsAddingWish(false);
-    loadData();
+
+    if (newWishCategory === 'FAVORITE' && isFavoriteLimitReached) {
+      alert('「喜歡的」未實現心願已達 6 筆上限，請先將現有心願標記為「實現」才能再新增唷！💖');
+      return;
+    }
+
+    try {
+      setIsSubmittingWish(true);
+      let uploadedImageUrl: string | undefined = undefined;
+
+      // 僅「喜歡的」分類才上傳圖片至 Supabase Storage coupleLove bucket
+      if (newWishCategory === 'FAVORITE' && wishImageFile) {
+        uploadedImageUrl = await uploadWishImage(wishImageFile);
+      }
+
+      await wishService.addWish(newWishTitle.trim(), newWishCategory, uploadedImageUrl);
+      setNewWishTitle('');
+      setWishImageFile(null);
+      setWishImagePreview(null);
+      setIsAddingWish(false);
+      loadData();
+    } catch (err: any) {
+      alert(`新增失敗：${err.message || '請確認網路連線'}`);
+    } finally {
+      setIsSubmittingWish(false);
+    }
   };
 
   // 紀念日新增狀態
@@ -181,22 +240,42 @@ export const App: React.FC = () => {
             {/* 篩選與新增控制列 */}
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1 overflow-x-auto no-scrollbar py-1 text-xs">
-                {['ALL', 'FOOD', 'TRAVEL', 'MOVIE', 'DAILY'].map((cat) => (
+                {['ALL', 'FAVORITE', 'FOOD', 'TRAVEL', 'MOVIE', 'DAILY'].map((cat) => (
                   <button
                     key={cat}
                     onClick={() => setSelectedCategory(cat)}
-                    className={`px-3 py-1 rounded-full text-xs font-medium shrink-0 transition-colors ${selectedCategory === cat
+                    className={`px-3 py-1 rounded-full text-xs font-medium shrink-0 transition-colors ${
+                      selectedCategory === cat
                         ? 'bg-rose-500 text-white shadow-xs'
                         : 'bg-white/80 text-stone-600 hover:bg-white'
-                      }`}
+                    }`}
                   >
-                    {cat === 'ALL' ? '全部' : cat === 'FOOD' ? '美食' : cat === 'TRAVEL' ? '景點' : cat === 'MOVIE' ? '電影' : '日常'}
+                    {cat === 'ALL'
+                      ? '全部'
+                      : cat === 'FAVORITE'
+                      ? `喜歡的 (${unfulfilledFavoriteCount}/6)`
+                      : cat === 'FOOD'
+                      ? '美食'
+                      : cat === 'TRAVEL'
+                      ? '景點'
+                      : cat === 'MOVIE'
+                      ? '電影'
+                      : '日常'}
                   </button>
                 ))}
               </div>
 
               <button
-                onClick={() => setIsAddingWish(!isAddingWish)}
+                onClick={() => {
+                  if (!isAddingWish) {
+                    if (selectedCategory === 'FAVORITE') {
+                      setNewWishCategory('FAVORITE');
+                    } else if (selectedCategory !== 'ALL') {
+                      setNewWishCategory(selectedCategory as WishCategory);
+                    }
+                  }
+                  setIsAddingWish(!isAddingWish);
+                }}
                 className="shrink-0 p-2 rounded-full bg-stone-900 text-white shadow-sm hover:bg-stone-800 active:scale-95 transition-all"
                 title="新增願望"
               >
@@ -209,36 +288,122 @@ export const App: React.FC = () => {
               <form onSubmit={handleCreateWish} className="p-4 bg-white rounded-2xl border border-rose-100 shadow-card space-y-3 animate-fadeIn">
                 <input
                   type="text"
-                  placeholder="輸入想一起做的事情..."
+                  placeholder={newWishCategory === 'FAVORITE' ? "輸入想收藏、喜歡的東西或事情..." : "輸入想一起做的事情..."}
                   value={newWishTitle}
                   onChange={(e) => setNewWishTitle(e.target.value)}
                   className="w-full text-sm px-3 py-2 rounded-xl bg-stone-50 border border-stone-200 focus:outline-none focus:ring-2 focus:ring-rose-400"
                   autoFocus
                 />
-                <div className="flex items-center justify-between">
+
+                {/* 限制提示：若為「喜歡的」且達到 6 筆上限 */}
+                {newWishCategory === 'FAVORITE' && isFavoriteLimitReached && (
+                  <div className="flex items-center gap-1.5 p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-medium animate-fadeIn">
+                    <AlertCircle className="w-4 h-4 text-amber-500 shrink-0" />
+                    <span>「喜歡的」未實現項目已達 6 筆上限，請先將項目標記為「實現」才能再新增！</span>
+                  </div>
+                )}
+
+                {/* 圖片上傳區塊：僅「喜歡的」分類才顯示 */}
+                {newWishCategory === 'FAVORITE' && (
+                  <div className="space-y-1.5 animate-fadeIn">
+                    <div className="flex items-center justify-between text-xs text-stone-600 font-medium">
+                      <span className="flex items-center gap-1">
+                        <ImageIcon className="w-3.5 h-3.5 text-rose-500" />
+                        <span>專屬圖片 (上傳至 Supabase coupleLove)</span>
+                      </span>
+                      {wishImageFile && (
+                        <span className="text-[10px] text-stone-400 truncate max-w-[150px]">{wishImageFile.name}</span>
+                      )}
+                    </div>
+
+                    {wishImagePreview ? (
+                      <div className="relative w-full h-36 rounded-xl overflow-hidden border border-stone-200 bg-stone-50">
+                        <img src={wishImagePreview} alt="預覽" className="w-full h-full object-cover" />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setWishImageFile(null);
+                            setWishImagePreview(null);
+                          }}
+                          className="absolute top-2 right-2 p-1 bg-black/60 hover:bg-black/80 text-white rounded-full transition-colors"
+                          title="移除圖片"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => wishFileInputRef.current?.click()}
+                        className="w-full py-3 border-2 border-dashed border-rose-200 hover:border-rose-400 bg-rose-50/40 hover:bg-rose-50/70 rounded-xl text-rose-600 text-xs flex items-center justify-center gap-1.5 transition-all"
+                      >
+                        <ImageIcon className="w-4 h-4" />
+                        <span>點此上傳圖片至 Supabase</span>
+                      </button>
+                    )}
+                    <input
+                      ref={wishFileInputRef}
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (file) {
+                          setWishImageFile(file);
+                          const reader = new FileReader();
+                          reader.onload = () => setWishImagePreview(reader.result as string);
+                          reader.readAsDataURL(file);
+                        }
+                      }}
+                    />
+                  </div>
+                )}
+
+                <div className="flex items-center justify-between pt-1">
                   <select
                     value={newWishCategory}
-                    onChange={(e) => setNewWishCategory(e.target.value as WishCategory)}
-                    className="text-xs px-2.5 py-1.5 rounded-lg bg-stone-50 border border-stone-200 text-stone-700"
+                    onChange={(e) => {
+                      const cat = e.target.value as WishCategory;
+                      setNewWishCategory(cat);
+                      if (cat !== 'FAVORITE') {
+                        setWishImageFile(null);
+                        setWishImagePreview(null);
+                      }
+                    }}
+                    className="text-xs px-2.5 py-1.5 rounded-lg bg-stone-50 border border-stone-200 text-stone-700 focus:outline-none focus:ring-1 focus:ring-rose-400"
                   >
+                    <option value="FAVORITE">喜歡的 💕</option>
                     <option value="DAILY">日常心願</option>
                     <option value="FOOD">美食探索</option>
                     <option value="TRAVEL">浪漫景點</option>
                     <option value="MOVIE">電影約會</option>
                   </select>
+
                   <div className="flex gap-2">
                     <button
                       type="button"
-                      onClick={() => setIsAddingWish(false)}
+                      onClick={() => {
+                        setWishImageFile(null);
+                        setWishImagePreview(null);
+                        setIsAddingWish(false);
+                      }}
                       className="px-3 py-1.5 text-xs text-stone-500 hover:text-stone-700"
                     >
                       取消
                     </button>
                     <button
                       type="submit"
-                      className="px-4 py-1.5 text-xs font-semibold rounded-lg bg-rose-500 text-white hover:bg-rose-600 shadow-sm"
+                      disabled={isSubmittingWish || (newWishCategory === 'FAVORITE' && isFavoriteLimitReached)}
+                      className="px-4 py-1.5 text-xs font-semibold rounded-lg bg-rose-500 text-white hover:bg-rose-600 disabled:opacity-50 disabled:cursor-not-allowed shadow-sm flex items-center gap-1 transition-all"
                     >
-                      許下心願
+                      {isSubmittingWish ? (
+                        <>
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          <span>上傳中...</span>
+                        </>
+                      ) : (
+                        <span>許下心願</span>
+                      )}
                     </button>
                   </div>
                 </div>
@@ -259,6 +424,7 @@ export const App: React.FC = () => {
                     onToggleSecret={handleToggleSecret}
                     onUpdateStatus={handleUpdateStatus}
                     onDelete={handleDeleteWish}
+                    onUpdate={handleUpdateWish}
                   />
                 ))
               )}

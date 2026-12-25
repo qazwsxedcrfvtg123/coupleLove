@@ -138,3 +138,6 @@ npm run build
 # 預覽生產環境建置
 npm run preview
 ```
+
+目前架構：
+部屬vercel + supabase 

@@ -2,7 +2,7 @@
 export type WishStatus = 'DRAFT' | 'PUBLISHED' | 'IN_PROGRESS' | 'FULFILLED';
 
 // 願望清單分類
-export type WishCategory = 'FOOD' | 'TRAVEL' | 'MOVIE' | 'DAILY' | string;
+export type WishCategory = 'FOOD' | 'TRAVEL' | 'MOVIE' | 'DAILY' | 'FAVORITE' | string;
 
 export interface Wish {
   id: string;
@@ -12,6 +12,7 @@ export interface Wish {
   isSecretPreparing: boolean; // 悄悄準備中標記
   createdAt: string; // ISO 8601
   fulfilledAt?: string; // 實現完成時間 (ISO 8601)，用於滿 5 天定時自動刪除
+  imageUrl?: string; // 上傳到 Supabase Storage 的圖片 URL
 }
 
 // 紀念日與倒數日
